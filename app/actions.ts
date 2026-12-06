@@ -9,6 +9,8 @@ import { encryptApiKey, keyHint } from "@/lib/ai-credentials"
 import { queueEntityAgentRun } from "@/lib/agents"
 import { queueAutoLabelRun } from "@/lib/agents"
 import { getDigestConfig, sendDigest } from "@/lib/digests"
+import { deleteCognitoAccount } from "@/lib/cognito-admin"
+import { deleteStoredThumbnail } from "@/lib/thumbnails"
 import type { LabelMatch } from "@/lib/types"
 
 export async function sendChatMessage(input: {
@@ -26,6 +28,60 @@ export async function sendChatMessage(input: {
     if (err instanceof ChatError) return { ok: false, error: err.message }
     console.log("[savenet] send chat error:", (err as Error).message)
     return { ok: false, error: "Something went wrong generating a recommendation." }
+  }
+}
+
+export async function deleteAccount(confirmation: string): Promise<{ ok: true } | { error: string }> {
+  const userId = await requireUserId()
+  if (confirmation !== "DELETE") return { error: "Type DELETE to confirm account deletion." }
+  try {
+    const { rows: accounts } = await query<{ email: string | null; cognito_username: string | null }>(
+      "SELECT email, cognito_username FROM users WHERE id = $1",
+      [userId],
+    )
+    const account = accounts[0]
+    if (!account) return { error: "Account not found." }
+
+    const username = account.cognito_username || account.email
+    if (!username) return { error: "Could not identify your Cognito account. Please contact support." }
+    const { rows: thumbnails } = await query<{ thumbnail_s3_key: string }>(
+      "SELECT thumbnail_s3_key FROM posts WHERE user_id = $1 AND thumbnail_s3_key IS NOT NULL",
+      [userId],
+    )
+    if (thumbnails.length && !process.env.THUMBNAIL_S3_BUCKET) {
+      throw new Error("Stored thumbnails exist, but the thumbnail bucket is not configured.")
+    }
+    for (const thumbnail of thumbnails) await deleteStoredThumbnail(thumbnail.thumbnail_s3_key)
+    await deleteCognitoAccount(username)
+
+    await withConnection(async (client) => {
+      await client.query("BEGIN")
+      try {
+        await client.query("DELETE FROM extension_sessions WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM agent_runs WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM agent_configs WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM posts WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM conversations WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM ai_provider_credentials WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM ai_model_preferences WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM ai_runs WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM digests WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM digest_configs WHERE user_id = $1", [userId])
+        await client.query("DELETE FROM categories WHERE user_id = $1", [userId])
+        await client.query(
+          "DELETE FROM entities entity WHERE NOT EXISTS (SELECT 1 FROM posts WHERE entity_id = entity.id)",
+        )
+        await client.query("DELETE FROM users WHERE id = $1", [userId])
+        await client.query("COMMIT")
+      } catch (error) {
+        await client.query("ROLLBACK")
+        throw error
+      }
+    })
+    return { ok: true }
+  } catch (error) {
+    console.error("[savenet] account deletion failed:", (error as Error).message)
+    return { error: "Could not fully delete your account. Please try again or contact support." }
   }
 }
 

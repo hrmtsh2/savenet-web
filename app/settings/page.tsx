@@ -5,6 +5,7 @@ import { getAiSettings } from "@/lib/ai-settings"
 import { getDigestConfig } from "@/lib/digests"
 import { getCategoriesWithCounts } from "@/lib/queries"
 import { DigestSettings } from "@/components/digest-settings"
+import { DeleteAccountDialog } from "@/components/delete-account-dialog"
 
 export const dynamic = "force-dynamic"
 
@@ -22,6 +23,15 @@ export default async function SettingsPage() {
         </div>
         <AiSettingsPanel settings={settings} />
         <div className="mt-6"><DigestSettings config={digestConfig} categories={categories} /></div>
+        <section className="mt-8 space-y-3 rounded-xl border border-destructive/30 p-5">
+          <div>
+            <h2 className="font-medium text-destructive">Delete account</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Permanently delete your SaveNet account and associated data.
+            </p>
+          </div>
+          <DeleteAccountDialog />
+        </section>
       </main>
     </div>
   )

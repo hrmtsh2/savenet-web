@@ -48,6 +48,7 @@ export async function POST(req: Request) {
 
   const sub = payload.sub as string
   const email = (payload.email ?? "") as string
+  const cognitoUsername = (payload["cognito:username"] ?? "") as string
 
   if (!sub || typeof sub !== "string") {
     console.error("[extension-token] sub missing from ID token payload:", payload)
@@ -56,10 +57,12 @@ export async function POST(req: Request) {
 
   // Upsert user row
   await query(
-    `INSERT INTO users (id, email)
-     VALUES ($1, $2)
-     ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email`,
-    [sub, email],
+    `INSERT INTO users (id, email, cognito_username)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (id) DO UPDATE
+     SET email = EXCLUDED.email,
+         cognito_username = COALESCE(EXCLUDED.cognito_username, users.cognito_username)`,
+    [sub, email, cognitoUsername || null],
   )
 
   // Generate a simple opaque session token — no JWT complexity
